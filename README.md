@@ -1,6 +1,9 @@
 # Odoo Code Review
 
-A small Gradio app that reviews the files of an Odoo module with an OpenAI model.
+A small Gradio app with two tools:
+
+- an AI code review for the files of an Odoo module
+- a help assistant for the ClinicLite desktop app
 
 <img width="562" height="425" alt="Odoo Code Review screenshot" src="https://github.com/user-attachments/assets/46a1dc9f-79f9-43e3-be18-cd772366797e" />
 
@@ -12,6 +15,8 @@ Pick a module, one of its files and a language (French, English or Arabic), then
 
 The module manifest and security files are sent as context, so the model can take access rights into account.
 
+The **Assistant ClinicLite** tab answers a question for a chosen role (secretary, doctor, cashier, lab technician or administrator). It uses a summary of the local ClinicLite source: functions, interface labels and access rights. Set `CLINICLITE_PATH` to the `src/cliniclite` folder.
+
 ## Run it
 
 ```bash
@@ -20,9 +25,9 @@ cp .env.example .env
 python app.py
 ```
 
-Fill in `OPENAI_API_KEY` and `ODOO_ADDONS_PATH` in `.env` before starting.
+Fill in `OPENAI_API_KEY`, `ODOO_ADDONS_PATH` and `CLINICLITE_PATH` in `.env` before starting.
 
-The app only reads your Odoo files. The selected file is sent to the OpenAI API.
+The app only reads your local files. The selected Odoo file, or the ClinicLite summary, is sent to the OpenAI API. Neither project is included in this repository.
 
 ## Credits
 

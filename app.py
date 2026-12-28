@@ -1,5 +1,6 @@
-"""AI code review for Odoo modules, with a Gradio interface."""
+"""AI tools for local Odoo modules and the ClinicLite desktop app."""
 
+import ast
 import os
 from pathlib import Path
 
@@ -11,6 +12,7 @@ load_dotenv(override=True)
 openai = OpenAI()
 MODEL = os.getenv("OPENAI_MODEL", "gpt-6-luna")
 ODOO_ADDONS = Path(os.environ["ODOO_ADDONS_PATH"])
+CLINICLITE_SRC = Path(os.getenv("CLINICLITE_PATH", ""))
 
 MODULES = sorted(p.parent.name for p in ODOO_ADDONS.glob("*/__manifest__.py"))
 if not MODULES:
@@ -32,6 +34,27 @@ LANGUAGES = {"Français": "French", "English": "English", "العربية": "Ara
 
 def read_file(path, limit):
     return Path(path).read_text(encoding="utf-8", errors="ignore")[:limit]
+
+
+ROLES = {
+    "Secrétaire": "secretary",
+    "Médecin": "doctor",
+    "Caissier": "cashier",
+    "Laborantin": "lab_tech",
+    "Administrateur": "admin",
+}
+
+HELP_PROMPT = """
+You are the help assistant of ClinicLite, a desktop app for a medical practice.
+The user has the role: {role}.
+Explain step by step how to do the task in the interface, using the real button and screen names.
+Say clearly if this role is not allowed to do it.
+If the information is missing from the source summary, say so.
+Answer in {language}, in markdown without code blocks.
+
+Source summary of ClinicLite:
+{source}
+"""
 
 
 def stream_llm(system_prompt, user_prompt, reasoning_effort="none"):
@@ -88,24 +111,92 @@ def review_file(module, filename, language="Français"):
         f"Module: {module}\nFile to review: {filename}\n\n{content}\n\n"
         f"Context (do not review these files):\n{review_context(module, filename)}"
     )
+    if language not in LANGUAGES:
+        yield "Choisissez une langue proposée."
+        return
     system_prompt = REVIEW_PROMPT + f"Write the whole answer in {LANGUAGES[language]}, in markdown. Translate the severity labels too."
     yield from stream_llm(system_prompt, user_prompt, reasoning_effort="low")
 
 
-with gr.Blocks(title="Revue de code Odoo") as view:
-    gr.Markdown("# Revue de code Odoo")
-    with gr.Row():
-        with gr.Column():
-            module_dd = gr.Dropdown(MODULES, label="Module Odoo", value=MODULES[0])
-            first_files = list_module_files(MODULES[0])
-            file_dd = gr.Dropdown(first_files, label="Fichier", value=first_files[0])
-            language_dd = gr.Dropdown(list(LANGUAGES), label="Langue", value="Français")
-            review_btn = gr.Button("Analyser", variant="primary")
-        with gr.Column():
-            review_out = gr.Markdown()
+def summarize_python(path):
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError):
+        return ""
+    lines = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef)):
+            doc = ast.get_docstring(node) or ""
+            lines.append(f"{node.name}: {doc.splitlines()[0] if doc else ''}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value.strip()
+            if 2 < len(text) < 80 and "\n" not in text and (" " in text or text[:1].isupper()):
+                lines.append(f'"{text}"')
+    return "\n".join(dict.fromkeys(lines))
+
+
+def read_cliniclite():
+    if not (CLINICLITE_SRC / "services" / "access.py").is_file():
+        return ""
+    parts = [read_file(CLINICLITE_SRC / "services" / "access.py", 2_000)]
+    for folder in ["ui", "services", "models"]:
+        for path in sorted((CLINICLITE_SRC / folder).glob("*.py")):
+            if path.name in {"__init__.py", "theme.py", "access.py"}:
+                continue
+            summary = summarize_python(path)[:2_000]
+            if summary:
+                parts.append(f"### {folder}/{path.name}\n{summary}")
+    return "\n\n".join(parts)
+
+
+CLINICLITE_INFO = read_cliniclite()
+
+
+def help_cliniclite(question, role, language):
+    question = (question or "").strip()
+    if not CLINICLITE_INFO:
+        yield "Le dossier ClinicLite est introuvable. Vérifiez CLINICLITE_PATH dans .env."
+        return
+    if not question:
+        yield "Écrivez une question."
+        return
+    if role not in ROLES or language not in LANGUAGES:
+        yield "Choisissez un profil et une langue proposés."
+        return
+    system_prompt = HELP_PROMPT.format(
+        role=ROLES[role],
+        language=LANGUAGES[language],
+        source=CLINICLITE_INFO,
+    )
+    yield from stream_llm(system_prompt, question)
+
+
+with gr.Blocks(title="Outils IA") as view:
+    with gr.Tabs():
+        with gr.Tab("Revue Odoo"):
+            with gr.Row():
+                with gr.Column():
+                    module_dd = gr.Dropdown(MODULES, label="Module Odoo", value=MODULES[0])
+                    first_files = list_module_files(MODULES[0])
+                    file_dd = gr.Dropdown(first_files, label="Fichier", value=first_files[0])
+                    review_language = gr.Dropdown(list(LANGUAGES), label="Langue", value="Français")
+                    review_btn = gr.Button("Analyser", variant="primary")
+                with gr.Column():
+                    review_out = gr.Markdown()
+
+        with gr.Tab("Assistant ClinicLite"):
+            with gr.Row():
+                with gr.Column():
+                    question_box = gr.Textbox(label="Votre question", lines=3)
+                    role_dd = gr.Dropdown(list(ROLES), label="Profil", value="Secrétaire")
+                    help_language = gr.Dropdown(list(LANGUAGES), label="Langue", value="Français")
+                    help_btn = gr.Button("Répondre", variant="primary")
+                with gr.Column():
+                    help_out = gr.Markdown()
 
     module_dd.change(update_files, inputs=module_dd, outputs=file_dd)
-    review_btn.click(review_file, inputs=[module_dd, file_dd, language_dd], outputs=review_out)
+    review_btn.click(review_file, inputs=[module_dd, file_dd, review_language], outputs=review_out)
+    help_btn.click(help_cliniclite, inputs=[question_box, role_dd, help_language], outputs=help_out)
 
 if __name__ == "__main__":
     view.launch()
