@@ -20,13 +20,14 @@ REVIEW_PROMPT = """
 You are a senior Odoo 19 developer doing a careful code review.
 First explain briefly what the file does.
 Then list at most 3 of the most important problems, ordered by severity.
-Label each one: Critique, Moyen or Mineur.
+Label each one: Critical, Medium or Minor.
 For each problem, quote the relevant line, explain the concrete impact and propose a fix.
 Only report real problems that you are confident about. Ignore style and speculative issues.
 Take the manifest and security files into account before judging access rights.
-If there is no important problem, say "Aucun problème important."
-Answer in French, in markdown.
+If there is no important problem, say so.
 """
+
+LANGUAGES = {"Français": "French", "English": "English", "العربية": "Arabic"}
 
 
 def read_file(path, limit):
@@ -78,7 +79,7 @@ def review_context(module, filename):
     return "\n\n".join(parts)
 
 
-def review_file(module, filename):
+def review_file(module, filename, language="Français"):
     if filename not in list_module_files(module):
         yield "Choisissez un fichier de ce module."
         return
@@ -87,7 +88,8 @@ def review_file(module, filename):
         f"Module: {module}\nFile to review: {filename}\n\n{content}\n\n"
         f"Context (do not review these files):\n{review_context(module, filename)}"
     )
-    yield from stream_llm(REVIEW_PROMPT, user_prompt, reasoning_effort="low")
+    system_prompt = REVIEW_PROMPT + f"Write the whole answer in {LANGUAGES[language]}, in markdown. Translate the severity labels too."
+    yield from stream_llm(system_prompt, user_prompt, reasoning_effort="low")
 
 
 with gr.Blocks(title="Revue de code Odoo") as view:
@@ -97,12 +99,13 @@ with gr.Blocks(title="Revue de code Odoo") as view:
             module_dd = gr.Dropdown(MODULES, label="Module Odoo", value=MODULES[0])
             first_files = list_module_files(MODULES[0])
             file_dd = gr.Dropdown(first_files, label="Fichier", value=first_files[0])
+            language_dd = gr.Dropdown(list(LANGUAGES), label="Langue", value="Français")
             review_btn = gr.Button("Analyser", variant="primary")
         with gr.Column():
             review_out = gr.Markdown()
 
     module_dd.change(update_files, inputs=module_dd, outputs=file_dd)
-    review_btn.click(review_file, inputs=[module_dd, file_dd], outputs=review_out)
+    review_btn.click(review_file, inputs=[module_dd, file_dd, language_dd], outputs=review_out)
 
 if __name__ == "__main__":
     view.launch()

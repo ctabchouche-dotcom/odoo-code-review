@@ -2,7 +2,9 @@
 
 A small Gradio app that reviews the files of an Odoo module with an OpenAI model.
 
-Pick a module, pick one of its files, and click **Analyser**. The review is streamed into the page:
+![Odoo Code Review screenshot](screenshot.png)
+
+Pick a module, one of its files and a language (French, English or Arabic), then click **Analyser**. The review is streamed into the page in the chosen language:
 
 - a short explanation of what the file does
 - at most 3 important problems, ranked by severity
